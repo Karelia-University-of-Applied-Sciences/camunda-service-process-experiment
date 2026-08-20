@@ -1,0 +1,233 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI" xmlns:dc="http://www.omg.org/spec/DD/20100524/DC" xmlns:camunda="http://camunda.org/schema/1.0/bpmn" xmlns:di="http://www.omg.org/spec/DD/20100524/DI" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:modeler="http://camunda.org/schema/modeler/1.0" id="Definitions_16kwz4y" targetNamespace="http://bpmn.io/schema/bpmn" exporter="Camunda Modeler" exporterVersion="5.35.0" modeler:executionPlatform="Camunda Platform" modeler:executionPlatformVersion="7.23.0">
+  <bpmn:collaboration id="Collaboration_10tsbnv">
+    <bpmn:participant id="itil-level-1-ticket-handler" name="Service Desk" processRef="ITIL-level-1-ticket-handler" />
+    <bpmn:participant id="Participant_0cfshm0" name="Ollama API Qwen2.5" processRef="Process_09a6lc4" />
+    <bpmn:participant id="Participant_1g2viid" name="Service Desk Customer" processRef="Process_1ko4z6h" />
+    <bpmn:participant id="Participant_054b302" name="Specialized Team/Process" processRef="Process_0o4usrf" />
+    <bpmn:messageFlow id="Flow_0o61sgw" sourceRef="Activity_08sctlv" targetRef="Participant_0cfshm0" />
+    <bpmn:messageFlow id="Flow_0ypb9ez" sourceRef="Participant_0cfshm0" targetRef="Activity_08sctlv" />
+    <bpmn:messageFlow id="Flow_0dmja6v" sourceRef="Activity_0x8cv7s" targetRef="Participant_054b302" />
+    <bpmn:messageFlow id="Flow_0uafs1u" sourceRef="Participant_054b302" targetRef="Event_1684hto" />
+    <bpmn:messageFlow id="Flow_1uoj57d" sourceRef="Participant_1g2viid" targetRef="StartEvent_1" />
+    <bpmn:messageFlow id="Flow_0gs3b2g" sourceRef="Event_19eeq2k" targetRef="Participant_1g2viid" />
+  </bpmn:collaboration>
+  <bpmn:process id="ITIL-level-1-ticket-handler" name="itil-level-1-ticket-handler" isExecutable="true" camunda:versionTag="1" camunda:historyTimeToLive="3">
+    <bpmn:startEvent id="StartEvent_1" name="1. Ticket Submission">
+      <bpmn:extensionElements>
+        <camunda:executionListener event="start">
+          <camunda:script scriptFormat="js">// Kirjataan aloitusaika ST minuuteissa
+var now = new Date().getTime();
+execution.setVariable("ST", Math.round(now/60000));</camunda:script>
+        </camunda:executionListener>
+      </bpmn:extensionElements>
+      <bpmn:outgoing>Flow_1a6bpnw</bpmn:outgoing>
+      <bpmn:messageEventDefinition id="MessageEventDefinition_1xoebiu" messageRef="Message_10e1os5" />
+    </bpmn:startEvent>
+    <bpmn:serviceTask id="Activity_08sctlv" name="2. Categorization &#38; Prioritization (ITIL)" camunda:type="external" camunda:topic="itil-level-1-classifier">
+      <bpmn:documentation>prerequisites:
+- process vars input: topic, message, sender
+- process vars output:
+a) itilCategory. The value options are Access, Information, Provisioining, Change and Support.
+b) requiresApproval: true or false
+c) approvedBy: the approver identity. By default in the beginning = "process"</bpmn:documentation>
+      <bpmn:extensionElements />
+      <bpmn:incoming>Flow_1a6bpnw</bpmn:incoming>
+      <bpmn:outgoing>Flow_05d2e92</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:sequenceFlow id="Flow_1a6bpnw" sourceRef="StartEvent_1" targetRef="Activity_08sctlv" />
+    <bpmn:sequenceFlow id="Flow_047ao1i" sourceRef="Activity_0x8cv7s" targetRef="Event_1684hto" />
+    <bpmn:sequenceFlow id="Flow_02xtpz9" sourceRef="Event_1684hto" targetRef="Activity_0mfz7hf" />
+    <bpmn:sequenceFlow id="Flow_1gz3jjw" sourceRef="Activity_0mfz7hf" targetRef="Event_19eeq2k" />
+    <bpmn:dataStoreReference id="DataStoreReference_0sxhes6" name="KPI records" />
+    <bpmn:sequenceFlow id="Flow_05d2e92" sourceRef="Activity_08sctlv" targetRef="Activity_0x8cv7s" />
+    <bpmn:scriptTask id="Activity_0x8cv7s" name="3. Route ticket to best ITIL practice" scriptFormat="js">
+      <bpmn:documentation>This task launches a process itil&lt;Category&gt;. The finished process then sends back a m</bpmn:documentation>
+      <bpmn:incoming>Flow_05d2e92</bpmn:incoming>
+      <bpmn:outgoing>Flow_047ao1i</bpmn:outgoing>
+      <bpmn:script>var messageName = "itil-2-"+ execution.getVariable("itilCategory").replace(/ /g, "-");
+
+var payload = {
+  messageName: messageName,
+  businessKey: execution.getProcessBusinessKey(),
+  processVariables: {
+    note: {
+      value: "Dynamic message sent",
+      type: "String"
+    },
+    callerBusinessKey: {
+      value: execution.getProcessBusinessKey(),
+      type: "String"
+    },
+    topic: {
+      value: execution.getVariable("topic"),
+      type: "String"
+    },
+    message: {
+      value: execution.getVariable("message"),
+      type: "String"
+    },
+    sender: {
+      value: execution.getVariable("sender"),
+      type: "String"
+    },
+    itilCategory: {
+      value: execution.getVariable("itilCategory"),
+      type: "String"
+    }
+  }
+};
+
+// Käytetään Camundan HTTP Connector -luokkaa
+var connector = Packages.org.camunda.connect.Connectors.getConnector("http-connector");
+
+var request = connector.createRequest()
+  .url("http://10.31.61.15:8080/engine-rest/message")
+  .method("POST")
+  .header("Content-Type", "application/json")
+  .payload(JSON.stringify(payload));
+
+// Suoritetaan HTTP-kutsu
+var response = request.execute();
+
+// Tallennetaan vastaus prosessin muuttujaan
+execution.setVariable("response", String(response.getResponse()));</bpmn:script>
+    </bpmn:scriptTask>
+    <bpmn:userTask id="Activity_0mfz7hf" name="5. Verification &#38; Closure" camunda:candidateGroups="labengineer">
+      <bpmn:incoming>Flow_02xtpz9</bpmn:incoming>
+      <bpmn:outgoing>Flow_1gz3jjw</bpmn:outgoing>
+      <bpmn:dataOutputAssociation id="DataOutputAssociation_0nlwi6t">
+        <bpmn:targetRef>DataStoreReference_0sxhes6</bpmn:targetRef>
+      </bpmn:dataOutputAssociation>
+    </bpmn:userTask>
+    <bpmn:intermediateCatchEvent id="Event_1684hto" name="4. Ticket Completed">
+      <bpmn:incoming>Flow_047ao1i</bpmn:incoming>
+      <bpmn:outgoing>Flow_02xtpz9</bpmn:outgoing>
+      <bpmn:messageEventDefinition id="MessageEventDefinition_0et463g" messageRef="Message_3jhbcgk" />
+    </bpmn:intermediateCatchEvent>
+    <bpmn:endEvent id="Event_19eeq2k" name="Service Request Completed">
+      <bpmn:extensionElements>
+        <camunda:inputOutput>
+          <camunda:inputParameter name="resolution">${execution.getVariable("resolution")}</camunda:inputParameter>
+          <camunda:inputParameter name="contact">${execution.getVariable("contact")}</camunda:inputParameter>
+        </camunda:inputOutput>
+      </bpmn:extensionElements>
+      <bpmn:incoming>Flow_1gz3jjw</bpmn:incoming>
+      <bpmn:messageEventDefinition id="MessageEventDefinition_0e3lv09" messageRef="Message_21kgmml" />
+    </bpmn:endEvent>
+  </bpmn:process>
+  <bpmn:process id="Process_09a6lc4" isExecutable="false" />
+  <bpmn:message id="Message_0eb47v3" name="request-${itilCategory}" />
+  <bpmn:message id="Message_3jhbcgk" name="itil-2-service-request-completed" />
+  <bpmn:message id="Message_10e1os5" name="itil-level-1-submission" />
+  <bpmn:process id="Process_1ko4z6h" name="itil-service-customer" isExecutable="false" />
+  <bpmn:signal id="Signal_01645mg" name="TechSupportEscalateIncident" />
+  <bpmn:message id="Message_3lrgnko" name="3bFulfilmentCompleted" />
+  <bpmn:message id="Message_0or60vk" name="3cIncidentManagementCompleted" />
+  <bpmn:process id="Process_0o4usrf" isExecutable="false" />
+  <bpmn:message id="Message_21kgmml" name="techSupportResolution" />
+  <bpmndi:BPMNDiagram id="BPMNDiagram_1">
+    <bpmndi:BPMNPlane id="BPMNPlane_1" bpmnElement="Collaboration_10tsbnv">
+      <bpmndi:BPMNShape id="Participant_1vb1n1w_di" bpmnElement="itil-level-1-ticket-handler" isHorizontal="true">
+        <dc:Bounds x="180" y="260" width="1070" height="290" />
+        <bpmndi:BPMNLabel />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Event_1l4lrvc_di" bpmnElement="StartEvent_1">
+        <dc:Bounds x="252" y="342" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="245" y="385" width="58" height="27" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Activity_1syampb_di" bpmnElement="Activity_08sctlv">
+        <dc:Bounds x="370" y="320" width="100" height="80" />
+        <bpmndi:BPMNLabel />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Activity_0nepne8_di" bpmnElement="Activity_0x8cv7s">
+        <dc:Bounds x="590" y="320" width="100" height="80" />
+        <bpmndi:BPMNLabel />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Activity_0ha239o_di" bpmnElement="Activity_0mfz7hf">
+        <dc:Bounds x="960" y="320" width="100" height="80" />
+        <bpmndi:BPMNLabel />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Event_17pr6qj_di" bpmnElement="Event_1684hto">
+        <dc:Bounds x="802" y="342" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="799" y="305" width="54" height="27" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Event_0pnakys_di" bpmnElement="Event_19eeq2k">
+        <dc:Bounds x="1142" y="342" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1123" y="385" width="82" height="27" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNEdge id="Flow_1a6bpnw_di" bpmnElement="Flow_1a6bpnw">
+        <di:waypoint x="288" y="360" />
+        <di:waypoint x="370" y="360" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_047ao1i_di" bpmnElement="Flow_047ao1i">
+        <di:waypoint x="690" y="360" />
+        <di:waypoint x="802" y="360" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_02xtpz9_di" bpmnElement="Flow_02xtpz9">
+        <di:waypoint x="838" y="360" />
+        <di:waypoint x="960" y="360" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_1gz3jjw_di" bpmnElement="Flow_1gz3jjw">
+        <di:waypoint x="1060" y="360" />
+        <di:waypoint x="1142" y="360" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_05d2e92_di" bpmnElement="Flow_05d2e92">
+        <di:waypoint x="470" y="360" />
+        <di:waypoint x="590" y="360" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNShape id="Participant_0cfshm0_di" bpmnElement="Participant_0cfshm0" isHorizontal="true">
+        <dc:Bounds x="180" y="600" width="340" height="150" />
+        <bpmndi:BPMNLabel />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Participant_1g2viid_di" bpmnElement="Participant_1g2viid" isHorizontal="true">
+        <dc:Bounds x="180" y="80" width="1070" height="130" />
+        <bpmndi:BPMNLabel />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Participant_054b302_di" bpmnElement="Participant_054b302" isHorizontal="true">
+        <dc:Bounds x="570" y="600" width="330" height="150" />
+        <bpmndi:BPMNLabel />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DataStoreReference_0sxhes6_di" bpmnElement="DataStoreReference_0sxhes6">
+        <dc:Bounds x="985" y="600" width="50" height="50" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="982" y="657" width="58" height="14" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNEdge id="DataOutputAssociation_0nlwi6t_di" bpmnElement="DataOutputAssociation_0nlwi6t">
+        <di:waypoint x="1009" y="400" />
+        <di:waypoint x="1005" y="600" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_0o61sgw_di" bpmnElement="Flow_0o61sgw">
+        <di:waypoint x="390" y="400" />
+        <di:waypoint x="390" y="600" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_0ypb9ez_di" bpmnElement="Flow_0ypb9ez">
+        <di:waypoint x="450" y="600" />
+        <di:waypoint x="450" y="400" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_0dmja6v_di" bpmnElement="Flow_0dmja6v">
+        <di:waypoint x="640" y="400" />
+        <di:waypoint x="640" y="600" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_0uafs1u_di" bpmnElement="Flow_0uafs1u">
+        <di:waypoint x="820" y="600" />
+        <di:waypoint x="820" y="378" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_1uoj57d_di" bpmnElement="Flow_1uoj57d">
+        <di:waypoint x="270" y="210" />
+        <di:waypoint x="270" y="342" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_0gs3b2g_di" bpmnElement="Flow_0gs3b2g">
+        <di:waypoint x="1160" y="342" />
+        <di:waypoint x="1160" y="210" />
+      </bpmndi:BPMNEdge>
+    </bpmndi:BPMNPlane>
+  </bpmndi:BPMNDiagram>
+</bpmn:definitions>
